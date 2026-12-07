@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The PenguinOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools"
+        package="com.android.systemui"
+        android:sharedUserId="android.uid.systemui"
+        coreApp="true">
+
+    <application
+        tools:replace="android:appComponentFactory"
+        android:appComponentFactory="com.penguin.systemui.PenguinSystemUIAppComponentFactory">
+        <activity
+            android:name="com.android.systemui.statusbar.featurepods.popups.ui.LunarisBarWidgetPickerActivity"
+            android:label="@string/lunaris_bar_title"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="com.android.systemui.action.LUNARIS_BAR_WIDGET_PICKER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
