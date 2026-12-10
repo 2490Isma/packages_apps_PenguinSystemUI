@@ -5,6 +5,7 @@
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
+import androidx.compose.ui.graphics.graphicsLayer
 import android.os.SystemClock
 import android.service.quicksettings.Tile.STATE_ACTIVE
 import android.service.quicksettings.Tile.STATE_INACTIVE
@@ -89,7 +90,34 @@ private class StyledQsTileStyle(
     override fun Container(shape: Shape, content: @Composable () -> Unit) {
         if (glass) {
             val rim = if (liquidGlassCosStyle()) Modifier else Modifier.liquidGlassRim(shape)
-            Box(Modifier.glassBlurRegion(shape).then(rim).qsAgslGlowBorder(shape = shape)) { content() }
+        run {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val animEnabled = remember(ctx) { LiquidGlassGlyphs.isIconAnimationEnabled(ctx) }
+            val scaleState = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (animEnabled) 1.04f else 1.0f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessLow,
+                ),
+                label = "qsTileIconAnim",
+            )
+            val scaleVal: Float = scaleState.value
+            Box(
+                Modifier.glassBlurRegion(shape)
+                    .then(rim)
+                    .qsAgslGlowBorder(shape = shape)
+                    .then(
+                        if (animEnabled) {
+                            Modifier.graphicsLayer {
+                                scaleX = scaleVal
+                                scaleY = scaleVal
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) { content() }
+        }
         } else {
             content()
         }
