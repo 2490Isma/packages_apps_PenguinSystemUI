@@ -26,9 +26,8 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
 /**
- * The folded artwork is drawn behind the lock screen, where the shade's swipe would take a pull
- * meant for it: this catches touches over the artwork from above the lock screen instead, in any
- * layout. A tap unfolds the now bar; a pull down leaves the wallpaper.
+ * Catches touches over the folded artwork. A tap unfolds the now bar; a pull down leaves the
+ * wallpaper.
  */
 @Composable
 internal fun LockscreenArtGestures() {

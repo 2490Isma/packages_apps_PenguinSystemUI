@@ -295,11 +295,7 @@ private fun WideArt(
     }
 }
 
-/**
- * Keep the parent's full-size layout and absolute origin, but allocate the image-filter layer at
- * reduced resolution. Absolute placement also keeps the backdrop aligned in RTL layouts. Scaling
- * the blur radius with its input size preserves the screen-space blur after the layer is enlarged.
- */
+/** Keeps the parent's layout but allocates the image-filter layer at reduced resolution. */
 private fun Modifier.lowResolutionBlur(radius: Float, scale: Float): Modifier {
     val effect = BlurEffect(radius * scale, radius * scale, TileMode.Clamp)
     return this

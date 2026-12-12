@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.systemui.common.shared.model.Icon
+import com.android.systemui.media.remedia.shared.model.MediaSessionState
 import com.android.systemui.media.remedia.ui.viewmodel.MediaCardViewModel
 import com.android.systemui.penguin.LockscreenStack
 import kotlin.math.roundToInt
@@ -67,6 +68,24 @@ object LockscreenMediaExpansion {
         private set
 
     val nowBarProgress = Animatable(0f)
+
+    /** The lock screen pill's notifications go into the now bar instead. */
+    var nowBarPillEnabled by mutableStateOf(true)
+        private set
+
+    /** Keys of the notifications in the lock screen pill; empty while it has none. */
+    var pillKeys by mutableStateOf<List<String>>(emptyList())
+
+    var dozing by mutableStateOf(false)
+
+    /** Whether the lock screen has notifications for the now bar. */
+    var hasNotifications by mutableStateOf(false)
+
+    /** Set while the now bar shows a notification that came in on the ambient display. */
+    var peeking by mutableStateOf(false)
+
+    /** How far the now bar shows without the player folded: holding the pill, or dozing. */
+    val nowBarShowProgress = Animatable(0f)
 
     /** The folded artwork can be turned off, leaving the wallpaper behind the now bar. */
     var nowBarArtEnabled by mutableStateOf(true)
@@ -99,9 +118,19 @@ object LockscreenMediaExpansion {
 
     var track by mutableStateOf<Pair<String, String>?>(null)
 
-    var lockscreenAlpha by mutableStateOf(1f)
+    /** Where the lock screen and card alphas come from, read on the frame the blurs draw. */
+    var lockscreenAlphaSource by mutableStateOf<() -> Float>({ 1f })
 
-    var cardAlpha by mutableStateOf(1f)
+    val lockscreenAlpha: Float
+        get() = lockscreenAlphaSource()
+
+    /** How far the shade or another overlay covers the lock screen, 0 to 1. */
+    var overlayCover by mutableStateOf(0f)
+
+    var cardAlphaSource by mutableStateOf<() -> Float>({ 1f })
+
+    val cardAlpha: Float
+        get() = cardAlphaSource()
 
     var artSlotBounds by mutableStateOf(Rect.Zero)
 
@@ -121,19 +150,51 @@ object LockscreenMediaExpansion {
     val fraction: Float
         get() = progress.value.coerceIn(0f, 1f)
 
+    /** Window blurs fade with these themselves under an overlay or the bouncer. */
+    val overlayBlurAlpha: Float
+        get() = (1f - overlayCover) * (1f - LockscreenStack.bouncerCover)
+
     val nowBarFraction: Float
         get() = nowBarProgress.value.coerceIn(0f, 1f)
 
-    /**
-     * The fold changes the layout once, halfway, while the card and the stack have faded out and
-     * the pill and artwork have not yet faded in, instead of on every frame.
-     */
+    /** The fold changes the layout once, halfway. */
     val nowBarFolded: Boolean
         get() = nowBarFraction >= 0.5f
 
     /** How far the second half of the fold has faded the pill and artwork in. */
-    val nowBarReveal: Float
+    val foldReveal: Float
         get() = ((nowBarFraction - 0.5f) * 2f).coerceIn(0f, 1f)
+
+    /** How far the pill is faded in, folded or not. */
+    val nowBarReveal: Float
+        get() = maxOf(foldReveal, nowBarShowProgress.value.coerceIn(0f, 1f))
+
+    /** How far the now bar covers the indication text it sits in place of. */
+    val nowBarCover: Float
+        get() = maxOf((nowBarFraction * 2f).coerceAtMost(1f), nowBarShowProgress.value)
+
+    val holdsPill: Boolean
+        get() = nowBarEnabled && nowBarPillEnabled && pillKeys.isNotEmpty()
+
+    /** The now bar shows the notifications on the ambient display in place of its icon row. */
+    val replacesAodIcons: Boolean
+        get() = nowBarEnabled && nowBarPillEnabled
+
+    /** On the ambient display the now bar shows while media plays. */
+    val dozingMedia: Boolean
+        get() = nowBarEnabled && dozing && card?.playPauseAction?.state == MediaSessionState.Playing
+
+    /** The now bar shows without the player folded into it. */
+    val nowBarShown: Boolean
+        get() =
+            holdsPill ||
+                dozingMedia ||
+                (nowBarEnabled && dozing && peeking) ||
+                (replacesAodIcons && dozing && hasNotifications)
+
+    /** The now bar has the player: folded, or playing on the ambient display. */
+    val nowBarHasMedia: Boolean
+        get() = card != null && (nowBarFolded || dozingMedia)
 
     /** Either way of showing the large artwork is turned on. */
     val artEnabled: Boolean
@@ -148,10 +209,7 @@ object LockscreenMediaExpansion {
     val expandedTarget: Boolean
         get() = enabled && expanded && canExpand && mediaVisible && artwork != null
 
-    /**
-     * The folded now bar shows the artwork across the screen. It follows the fold's progress rather
-     * than [minimized], so the artwork also fades out with the unfold.
-     */
+    /** The folded now bar shows the artwork across the screen, following the fold. */
     val nowBarShowsArt: Boolean
         get() =
             nowBarEnabled &&
@@ -162,10 +220,7 @@ object LockscreenMediaExpansion {
                 mediaVisible &&
                 artwork != null
 
-    /**
-     * Once folded halfway, the now bar decides about the artwork, so it can be swiped away; folding
-     * from and unfolding to the expanded player keep its artwork up meanwhile.
-     */
+    /** Once folded halfway, the now bar decides about the artwork. */
     val target: Boolean
         get() = nowBarShowsArt || expandedTarget && !(minimized && nowBarFolded)
 
@@ -248,6 +303,13 @@ object LockscreenMediaExpansion {
                         1,
                         UserHandle.USER_CURRENT,
                     ) != 0
+                nowBarPillEnabled =
+                    Settings.System.getIntForUser(
+                        contentResolver,
+                        NOW_BAR_PILL,
+                        1,
+                        UserHandle.USER_CURRENT,
+                    ) != 0
                 nowBarArtEnabled =
                     Settings.System.getIntForUser(
                         contentResolver,
@@ -275,6 +337,7 @@ object LockscreenMediaExpansion {
                     NOW_BAR,
                     NOW_BAR_MINIMIZED,
                     NOW_BAR_ART,
+                    NOW_BAR_PILL,
                 )
                 .forEach {
                     contentResolver.registerContentObserver(
@@ -291,6 +354,7 @@ object LockscreenMediaExpansion {
     private const val NOW_BAR = "ls_now_bar"
     private const val NOW_BAR_MINIMIZED = "ls_now_bar_minimized"
     private const val NOW_BAR_ART = "ls_now_bar_art"
+    private const val NOW_BAR_PILL = "ls_now_bar_notifications"
 
     /** ColorOS folds the cards into the pill in about a third of a second, then shows the pill. */
     internal val NowBarSpec = tween<Float>(durationMillis = 550, easing = FastOutSlowInEasing)

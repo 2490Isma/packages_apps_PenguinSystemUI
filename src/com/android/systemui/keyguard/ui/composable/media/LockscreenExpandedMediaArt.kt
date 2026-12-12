@@ -29,12 +29,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,16 +63,22 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import com.android.systemui.common.shared.model.Icon as CommonIcon
+import com.android.systemui.keyguard.ui.view.ClockGlassWallpaper
 import com.android.systemui.penguin.CosFeature
 import com.android.systemui.penguin.DepthSubject
 import com.android.systemui.penguin.LockscreenStack
 import com.android.systemui.penguin.rememberCosFeature
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 private val CoveredBlur = 40.dp
 private const val ART_FADE_MS = 250
@@ -137,13 +144,17 @@ fun LockscreenExpandedMediaArt(
             }
     }
     LaunchedEffect(Unit) {
-        snapshotFlow { state.fraction > 0f || (state.artEnabled && state.mediaVisible) }
+        // Only while artwork is really drawn over the wallpaper: with the expanded art or now bar
+        // merely turned on, playing media alone hid the depth subject.
+        snapshotFlow { state.fraction > 0f || state.nowBarShowsArt }
             .distinctUntilChanged()
             .collect { DepthSubject.get()?.setExpandedMediaArtVisible(it) }
     }
 
-    val latestAlpha by rememberUpdatedState(alpha)
-    LaunchedEffect(Unit) { snapshotFlow { latestAlpha() }.collect { state.lockscreenAlpha = it } }
+    DisposableEffect(alpha) {
+        state.lockscreenAlphaSource = alpha
+        onDispose { if (state.lockscreenAlphaSource === alpha) state.lockscreenAlphaSource = { 1f } }
+    }
 
     val context = LocalContext.current
     var tallArt by remember(state.track) { mutableStateOf<File?>(null) }
@@ -196,10 +207,28 @@ fun LockscreenExpandedMediaArt(
             cover = MotionArt.findCover(context, track.first, track.second)?.asImageBitmap()
         }
     }
+    // The glass clock is filled with the artwork while it covers the lock wallpaper.
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+                if (state.fraction > 0f || state.nowBarShowsArt) state.artwork to cover else null
+            }
+            .distinctUntilChanged()
+            .collectLatest { shown ->
+                val bitmap =
+                    shown?.let { (icon, full) ->
+                        full?.asAndroidBitmap()
+                            ?: withContext(Dispatchers.IO) {
+                                (icon as? CommonIcon.Loaded)?.drawable?.toBitmap()
+                            }
+                    }
+                ClockGlassWallpaper.setArtwork(context, bitmap)
+            }
+    }
+    DisposableEffect(Unit) { onDispose { ClockGlassWallpaper.setArtwork(context, null) } }
     val coverAlpha by animateFloatAsState(if (tallRendering) 0f else 1f, label = "cover")
     // Folding in from the compact player, the artwork fades in with the pill.
     val reveal = {
-        if (!state.expandedTarget && state.nowBarFraction > 0f) state.nowBarReveal else 1f
+        if (!state.expandedTarget && state.nowBarFraction > 0f) state.foldReveal else 1f
     }
 
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -267,9 +296,7 @@ fun LockscreenExpandedMediaArt(
 
         val gap = with(density) { CoverGap.toPx() }
         val rise = Offset(0f, unlocking() * height)
-        // Layouts without a reserved art slot (the wide tablet ones) get a cover of their own in the
-        // start column, beside the clock in the other one. Folded or not and in either orientation
-        // it keeps that slot, so it neither covers the clock nor moves with the fold.
+        // Wide layouts give the cover its own slot in the start column.
         val reserved =
             if (state.artSlotBounds.isEmpty) {
                 Rect(0.06f * width, 0.30f * height, 0.48f * width, 0.86f * height).translate(rise)

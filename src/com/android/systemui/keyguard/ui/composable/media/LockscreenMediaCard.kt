@@ -61,8 +61,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -141,7 +143,7 @@ fun LockscreenMediaCard(
         LockscreenMediaExpansion.cardShown = true
         onDispose {
             LockscreenMediaExpansion.cardShown = false
-            LockscreenMediaExpansion.card = null
+            if (!LockscreenMediaExpansion.dozing) LockscreenMediaExpansion.card = null
         }
     }
     val pagerState = rememberPagerState(pageCount = { cards.size })
@@ -162,6 +164,30 @@ fun LockscreenMediaCard(
         modifier = modifier,
     ) { page ->
         MediaCard(cards[page], isSelected = page == pagerState.currentPage)
+    }
+}
+
+/** The card is hidden on the ambient display; this keeps the playing media for the now bar. */
+@Composable
+fun LockscreenDozingMedia(viewModelFactory: MediaViewModel.Factory, behavior: MediaUiBehavior) {
+    val context = LocalContext.current
+    val viewModel =
+        rememberViewModel("LockscreenDozingMedia") {
+            viewModelFactory.create(
+                context = context,
+                carouselVisibility = behavior.carouselVisibility,
+            )
+        }
+    val playing = viewModel.cards.firstOrNull {
+        it.playPauseAction?.state == MediaSessionState.Playing
+    }
+    SideEffect {
+        if (!LockscreenMediaExpansion.cardShown) LockscreenMediaExpansion.card = playing
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!LockscreenMediaExpansion.cardShown) LockscreenMediaExpansion.card = null
+        }
     }
 }
 
@@ -188,7 +214,9 @@ private fun MediaCardBody(card: MediaCardViewModel, isSelected: Boolean, style: 
             // The window blur is not part of the card's layer: it fades with the fold itself.
             val folding = (1f - state.nowBarFraction * 2f).coerceAtLeast(0f)
             if (state.fraction > 0f || !state.mediaVisible) 0f
-            else min(state.lockscreenAlpha, state.cardAlpha) * folding
+            else min(state.lockscreenAlpha, state.cardAlpha) * folding * state.overlayBlurAlpha *
+                // The clock region, and the card in it, fades as the expanded list covers it.
+                (1f - LockscreenStack.clockCover)
         }
     }
     Expandable(
@@ -347,14 +375,29 @@ private fun Header(card: MediaCardViewModel, f: Float, style: LockscreenMediaSty
     }
 }
 
-/** Background of the non-default player styles, faded out while the card expands. */
+/**
+ * Background of the non-default player styles, on the card and on the expanded player. Expanded,
+ * the album art style blurs its artwork, as the sharp cover already shows above the card.
+ */
 @Composable
 private fun StyleBackdrop(card: MediaCardViewModel, style: LockscreenMediaStyle, modifier: Modifier) {
     val accent = LocalCosSeekColor.current
-    Box(modifier.graphicsLayer { alpha = 1f - LockscreenMediaExpansion.fraction }) {
+    Box(modifier) {
         when (style) {
             LockscreenMediaStyle.ALBUM_ART -> {
-                Artwork(card.background, Modifier.matchParentSize())
+                // Read the expansion while drawing, so the card does not recompose every frame.
+                Artwork(
+                    card.background,
+                    Modifier.matchParentSize().graphicsLayer {
+                        val f = LockscreenMediaExpansion.fraction
+                        scaleX = 1f + 0.3f * f
+                        scaleY = 1f + 0.3f * f
+                        val radius = 40.dp.toPx() * f
+                        clip = true
+                        renderEffect =
+                            if (radius > 0f) BlurEffect(radius, radius, TileMode.Clamp) else null
+                    },
+                )
                 Box(
                     Modifier.matchParentSize()
                         .background(
