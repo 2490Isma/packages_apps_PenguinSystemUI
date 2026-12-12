@@ -21,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,15 +41,17 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.notifications.ui.composable.LocalLockscreenStackTopListener
 import com.android.systemui.penguin.LockscreenPlayer
+import com.android.systemui.penguin.LockscreenStack
+import com.android.systemui.penguin.NowBarStack
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.notification.icon.domain.interactor.NotificationIconsInteractor
 import javax.inject.Inject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 private val PillMargin = 16.dp
@@ -93,6 +96,21 @@ constructor(iconsInteractor: NotificationIconsInteractor) : LockscreenPlayer {
         LockscreenMediaExpansion.minimize()
     }
 
+    override val replacesAodIcons: Boolean
+        get() = LockscreenMediaExpansion.replacesAodIcons
+
+    override val nowBarCover: Float
+        get() = LockscreenMediaExpansion.nowBarCover
+
+    override fun setDozing(dozing: Boolean) {
+        LockscreenMediaExpansion.dozing = dozing
+    }
+
+    @Composable
+    override fun DozingMedia(viewModelFactory: MediaViewModel.Factory, behavior: MediaUiBehavior) {
+        LockscreenDozingMedia(viewModelFactory, behavior)
+    }
+
     @Composable
     override fun ArtGestures() {
         LockscreenArtGestures()
@@ -100,8 +118,23 @@ constructor(iconsInteractor: NotificationIconsInteractor) : LockscreenPlayer {
 
     @Composable
     override fun NowBar(modifier: Modifier) {
+        // Not tied to the lifecycle: arrivals on the ambient display show in the now bar.
         val notifications by
-            nowBarNotifications.collectAsStateWithLifecycle<List<NowBarNotification>?>(null)
+            nowBarNotifications
+                .collectAsState<List<NowBarNotification>, List<NowBarNotification>?>(null)
+        val state = LockscreenMediaExpansion
+        // Collected here, not read in a side effect: the pill changes without a recomposition.
+        LaunchedEffect(Unit) {
+            combine(NowBarStack.pillKeys, LockscreenStack.expanded) { keys, expanded ->
+                    if (expanded) emptyList() else keys
+                }
+                .collect { state.pillKeys = it }
+        }
+        LaunchedEffect(Unit) {
+            snapshotFlow { state.nowBarEnabled && state.nowBarPillEnabled }
+                .collect { NowBarStack.updateFoldsPill(it) }
+        }
+        DisposableEffect(Unit) { onDispose { NowBarStack.updateFoldsPill(false) } }
         LockscreenNowBar(notifications, modifier)
     }
 
@@ -135,9 +168,18 @@ constructor(iconsInteractor: NotificationIconsInteractor) : LockscreenPlayer {
         cardAlpha: () -> Float,
     ) {
         LockscreenExpandedMediaArt(alpha = alpha, covered = covered, unlocking = unlocking)
-        val latestCardAlpha by rememberUpdatedState(cardAlpha)
+        DisposableEffect(cardAlpha) {
+            LockscreenMediaExpansion.cardAlphaSource = cardAlpha
+            onDispose {
+                if (LockscreenMediaExpansion.cardAlphaSource === cardAlpha) {
+                    LockscreenMediaExpansion.cardAlphaSource = { 1f }
+                }
+            }
+        }
+        val latestCovered by rememberUpdatedState(covered)
         LaunchedEffect(Unit) {
-            snapshotFlow { latestCardAlpha() }.collect { LockscreenMediaExpansion.cardAlpha = it }
+            snapshotFlow { latestCovered().coerceIn(0f, 1f) }
+                .collect { LockscreenMediaExpansion.overlayCover = it }
         }
     }
 
@@ -200,9 +242,7 @@ constructor(iconsInteractor: NotificationIconsInteractor) : LockscreenPlayer {
                     }
             )
         }
-        // The notifications rest at the bottom, so the collapsed player moves down to sit on them
-        // instead of leaving the gap between the two. Without notifications it rests where their
-        // bottom would be, so it does not jump up and down as they come and go.
+        // The collapsed player sits on the notifications, or where they would be.
         var stackTop by remember { mutableFloatStateOf(Float.NaN) }
         var slotTop by remember { mutableFloatStateOf(Float.NaN) }
         val stackBottomGap = with(LocalDensity.current) { StackBottomGap.toPx() }
