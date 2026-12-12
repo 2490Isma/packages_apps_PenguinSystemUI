@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.android.systemui.common.shared.model.Icon as CommonIcon
-import com.android.systemui.keyguard.ui.view.ClockGlassWallpaper
+// import com.android.systemui.keyguard.ui.view.ClockGlassWallpaper
 import com.android.systemui.penguin.CosFeature
 import com.android.systemui.penguin.DepthSubject
 import com.android.systemui.penguin.LockscreenStack
@@ -221,10 +221,10 @@ fun LockscreenExpandedMediaArt(
                                 (icon as? CommonIcon.Loaded)?.drawable?.toBitmap()
                             }
                     }
-                ClockGlassWallpaper.setArtwork(context, bitmap)
+                // ClockGlassWallpaper.setArtwork(context, bitmap)
             }
     }
-    DisposableEffect(Unit) { onDispose { ClockGlassWallpaper.setArtwork(context, null) } }
+    // DisposableEffect(Unit) { onDispose { ClockGlassWallpaper.setArtwork(context, null) } }
     val coverAlpha by animateFloatAsState(if (tallRendering) 0f else 1f, label = "cover")
     // Folding in from the compact player, the artwork fades in with the pill.
     val reveal = {
